@@ -1,0 +1,37 @@
+{
+  "name": "materials-tycoon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "typecheck": "tsc --noEmit",
+    "test": "vp test run",
+    "build": "pnpm typecheck && vp build",
+    "preview": "vp preview"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "5.3.0",
+    "@fontsource/barlow-condensed": "5.3.0",
+    "lucide-react": "0.577.0",
+    "pixi.js": "7.4.3",
+    "pixi3d": "2.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite-plus": "1.9.0"
+  },
+  "engines": {
+    "node": "26.x",
+    "pnpm": "12.x"
+  },
+  "packageManager": "pnpm@12.26.0"
+}
