@@ -185,8 +185,14 @@ function Settings({
       }}
     >
       <p className="dialog-copy">
-        現在のワールドシード <strong className="mono">{game.seed}</strong>
+        現在のワールドシード <strong className="mono">{game.seed}</strong>（ルール v
+        {game.rulesVersion}）
       </p>
+      {game.rulesVersion === 1 && (
+        <p className="dialog-copy">
+          この研究記録は開始時のルールで再開します。新しいゲームには調整版 v2 を適用します。
+        </p>
+      )}
       <label className="field">
         新しい研究期間
         <select value={years} onChange={(e) => setYears(Number(e.target.value) as 10 | 20)}>
@@ -269,7 +275,11 @@ export function GameOverlay({
               {
                 Icon: Trophy,
                 name: '得点を競う',
-                text: '材料発見25点、電池性能25点、論文20点、特許20点、資産10点。同点は名声で判定します。',
+                text:
+                  '材料発見25点、電池性能25点、論文20点、特許20点、資産10点。同点は名声で判定します。' +
+                  (game.rulesVersion === 2
+                    ? '電池は最高総合指標の21%を四捨五入し、異なる2構成の評価で一度だけ4点を加算します。'
+                    : ''),
               },
             ].map(({ Icon, name, text }) => (
               <div key={name}>
@@ -282,8 +292,10 @@ export function GameOverlay({
             ))}
           </div>
           <p className="dialog-copy">
-            年度を終えると CPU
-            が行動し、予算と手札を更新します。操作後はこのブラウザに自動保存します。
+            {game.rulesVersion === 2
+              ? '初年度はあなたが先手。2年度目の先手はシードで決まり、以降は毎年度ひとつ隣の研究室に交代します。CPUの手番は自動で進みます。'
+              : '年度を終えるとCPUが行動します。'}{' '}
+            年度ごとに予算と手札を更新し、操作後はこのブラウザに自動保存します。
           </p>
           <button className="primary-button" onClick={close}>
             <Check size={16} />
@@ -301,7 +313,7 @@ export function GameOverlay({
       body = (
         <>
           <p className="dialog-copy">
-            残り {game.labs[0].ap} AP は年度末に失効します。ほかの研究室の手番に進みます。
+            残り {game.labs[0].ap} AP は年度末に失効します。この手番を確定します。
           </p>
           <button className="primary-button" onClick={() => send({ type: 'end' })}>
             <Play size={16} />

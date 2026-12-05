@@ -1,5 +1,5 @@
-import { cards, labs, materials, methods, tiles } from './content'
-import type { Card, Discount, Material, Method } from './content'
+import { cards, labs, materials, methods, tiles } from './content.ts'
+import type { Card, Discount, Material, Method } from './content.ts'
 
 export type Sample = {
   key: string
@@ -23,7 +23,14 @@ export type Lab = {
   equipment: Method[]
   discountUsed: boolean
 }
+export const strategies = ['papers', 'battery', 'patents'] as const
+export type Strategy = (typeof strategies)[number]
+export type Seats = readonly [Strategy, Strategy, Strategy, Strategy]
+const campaignSeats: Seats = ['papers', 'papers', 'battery', 'patents']
+
+export type RulesVersion = 1 | 2
 export type Game = {
+  rulesVersion: RulesVersion
   seed: number
   rng: number
   year: number
@@ -72,8 +79,18 @@ function shuffle(g: Game, deck: Card[]) {
 function log(g: Game, id: number, text: string) {
   g.log.push({ year: g.year, lab: id, text })
 }
-export function newGame(seed: number, years: 10 | 20 = 20): Game {
-  const g: Game = { seed, rng: seed, years, year: 1, phase: 'roll', die: null, labs: [], log: [] }
+export function newGame(seed: number, years: 10 | 20 = 20, rulesVersion: RulesVersion = 2): Game {
+  const g: Game = {
+    rulesVersion,
+    seed,
+    rng: seed,
+    years,
+    year: 1,
+    phase: 'roll',
+    die: null,
+    labs: [],
+    log: [],
+  }
   for (const _ of labs)
     g.labs.push({
       funds: 18,
@@ -313,51 +330,198 @@ function roll(g: Game, id: number) {
   return die
 }
 
-function cpuTurn(g: Game, id: number) {
-  roll(g, id)
+type ResearchOptions = { cellWork: Action[]; labWork: Action[]; hand: Action[]; supply: Action[] }
+
+function measuredMean(sample: Sample) {
+  const values = Object.values(sample.observations)
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+// Only the lab's own measurements and completed cell tests inform these follow-ups.
+function comparisonExperiments(lab: Lab, strategy: Strategy): Action[] {
+  if (strategy === 'patents') return []
+  const tested = lab.cells.filter((cell) => cell.ratings)
+  if (!tested.length) return []
+  const control = tested.toSorted((a, b) => cellIndex(b.ratings!) - cellIndex(a.ratings!))[0]
+  const measured = materials.map(
+    (material) =>
+      lab.samples
+        .filter((sample) => sample.material === material && evidence(sample) > 0)
+        .toSorted((a, b) => measuredMean(b) - measuredMean(a))[0],
+  )
+  const experiments: Action[] = []
+  if (
+    measured.every(Boolean) &&
+    measured.reduce((sum, sample) => sum + measuredMean(sample), 0) / materials.length >
+      cellIndex(control.ratings!)
+  ) {
+    experiments.push({
+      type: 'build',
+      parts: measured.map((sample) => sample.key) as Cell['parts'],
+    })
+  }
+  // The battery lab investigates one changed component at a time, up to four evaluated designs.
+  if (strategy === 'battery' && tested.length < 4) {
+    for (const [index, material] of materials.entries()) {
+      const alternative = lab.samples.find(
+        (sample) =>
+          sample.material === material &&
+          sample.key !== control.parts[index] &&
+          evidence(sample) > 0,
+      )
+      if (!alternative) continue
+      const parts: Cell['parts'] = [...control.parts]
+      parts[index] = alternative.key
+      experiments.push({ type: 'build', parts })
+    }
+  }
+  return experiments
+}
+
+function balancedPriorities(
+  game: Game,
+  id: number,
+  strategy: Strategy,
+  options: ResearchOptions,
+): Action[] {
+  const lab = game.labs[id]
+  const publicRecipes = new Set(
+    game.labs.flatMap((other) =>
+      other.samples.filter((s) => s.paper || s.patent).map((s) => s.key),
+    ),
+  )
+  const patents: Action[] = lab.samples.map((sample) => ({ type: 'patent', sample: sample.key }))
+  const papers: Action[] = lab.samples.map((sample) => ({ type: 'paper', sample: sample.key }))
+  // The seed breaks ties between research topics independently of hidden material properties.
+  const topics = [...options.hand, ...options.supply]
+    .filter((action) => action.type === 'synthesis' || action.type === 'mill')
+    .map((action) => {
+      const key = action.type === 'mill' ? action.sample + '-mill' : action.material
+      return {
+        action,
+        public: publicRecipes.has(key),
+        priority: hash(game.seed, 'topic:' + id + ':' + key),
+      }
+    })
+    .sort((a, b) => Number(a.public) - Number(b.public) || a.priority - b.priority)
+  const synthesis = topics.map((topic) => topic.action)
+  const prototypes = [...options.cellWork, ...comparisonExperiments(lab, strategy)]
+  const firstPrototype = lab.cells.some((cell) => cell.ratings) ? [] : prototypes
+  const extraEvidence: Action[] = lab.samples
+    .filter(
+      (sample) =>
+        evidence(sample) === 2 && Object.values(sample.observations).every((value) => value < 70),
+    )
+    .map((sample) => ({
+      type: 'measure',
+      method: methods.find((method) => sample.observations[method] === undefined)!,
+      sample: sample.key,
+    }))
+  const opportunities: Action[] = [
+    { type: 'buy' },
+    ...options.hand.filter((action) => action.type === 'grant'),
+  ]
+  const research = [
+    ...options.labWork,
+    ...firstPrototype,
+    ...synthesis,
+    ...extraEvidence,
+    ...prototypes,
+    ...opportunities,
+  ]
+  if (strategy === 'patents') {
+    const unclaimedStudies = options.labWork.filter(
+      (action) => action.type === 'measure' && !publicRecipes.has(action.sample),
+    )
+    const newTopics = topics.filter((topic) => !topic.public).map((topic) => topic.action)
+    return [...patents, ...unclaimedStudies, ...newTopics, ...papers, ...research]
+  }
+  if (strategy === 'battery') {
+    const hasTwoFindings = lab.samples.filter((sample) => sample.paper || sample.patent).length >= 2
+    if (hasTwoFindings && firstPrototype.length) {
+      return [
+        ...firstPrototype,
+        ...synthesis.filter((action) => action.type === 'synthesis'),
+        ...patents,
+        ...papers,
+        ...research,
+      ]
+    }
+    return [
+      ...patents,
+      ...papers,
+      ...options.labWork,
+      ...prototypes,
+      ...synthesis,
+      ...extraEvidence,
+      ...opportunities,
+    ]
+  }
+  return [...patents, ...papers, ...research]
+}
+export function cpuAction(g: Game, id: number, strategy: Strategy): Action | undefined {
   const lab = g.labs[id]
-  while (lab.ap > 0) {
-    const publishing: Action[] = lab.samples.flatMap((s) =>
-      (id === 3 ? (['patent', 'paper'] as const) : (['paper', 'patent'] as const)).map((type) => ({
+  const cellWork: Action[] = lab.cells.map((_, cell) => ({ type: 'test', cell }))
+  const parts = materials.map(
+    (m) => lab.samples.find((s) => s.material === m && s.milled)?.key ?? m,
+  ) as Cell['parts']
+  cellWork.push({ type: 'build', parts })
+  const labWork: Action[] = []
+  for (const s of lab.samples.toSorted((a, b) => evidence(b) - evidence(a))) {
+    if (evidence(s) >= 2) continue
+    for (const method of methods) {
+      const slot = lab.hand.indexOf(method)
+      labWork.push({ type: 'measure', sample: s.key, method, slot: slot >= 0 ? slot : undefined })
+    }
+  }
+  const hand = lab.hand.flatMap((c, slot) =>
+    c === 'mill' ? lab.samples.map((s) => cardAction(c, slot, s.key)) : [cardAction(c, slot)],
+  )
+  const supply: Action[] = materials.map((material) => ({ type: 'synthesis', material }))
+  if (g.rulesVersion === 2) {
+    const proposals = balancedPriorities(g, id, strategy, { cellWork, labWork, hand, supply })
+    return proposals.find((action) => !quote(g, id, action).reason)
+  }
+  const publishing: Action[] = lab.samples.flatMap((s) =>
+    (strategy === 'patents' ? (['patent', 'paper'] as const) : (['paper', 'patent'] as const)).map(
+      (type) => ({
         type,
         sample: s.key,
-      })),
-    )
-    const cellWork: Action[] = lab.cells.map((_, cell) => ({ type: 'test', cell }))
-    const parts = materials.map(
-      (m) => lab.samples.find((s) => s.material === m && s.milled)?.key ?? m,
-    ) as Cell['parts']
-    cellWork.push({ type: 'build', parts })
-    const labWork: Action[] = []
-    for (const s of lab.samples.toSorted((a, b) => evidence(b) - evidence(a))) {
-      if (evidence(s) >= 2) continue
-      for (const method of methods) {
-        const slot = lab.hand.indexOf(method)
-        labWork.push({ type: 'measure', sample: s.key, method, slot: slot >= 0 ? slot : undefined })
-      }
-    }
-    const hand = lab.hand.flatMap((c, slot) =>
-      c === 'mill' ? lab.samples.map((s) => cardAction(c, slot, s.key)) : [cardAction(c, slot)],
-    )
-    const supply: Action[] = materials.map((material) => ({ type: 'synthesis', material }))
-    const priorities =
-      id === 2
-        ? [
-            ...cellWork,
-            ...hand.filter((a) => a.type === 'synthesis'),
-            ...supply,
-            ...publishing,
-            ...labWork,
-          ]
-        : [...publishing, ...labWork, ...cellWork]
-    const actions: Action[] = [...priorities, { type: 'buy' }, ...hand, ...supply]
-    const choice = actions.find((a) => !quote(g, id, a).reason)
+      }),
+    ),
+  )
+  const priorities =
+    strategy === 'battery'
+      ? [
+          ...cellWork,
+          ...hand.filter((a) => a.type === 'synthesis'),
+          ...supply,
+          ...publishing,
+          ...labWork,
+        ]
+      : [...publishing, ...labWork, ...cellWork]
+  const actions: Action[] = [...priorities, { type: 'buy' }, ...hand, ...supply]
+  return actions.find((a) => !quote(g, id, a).reason)
+}
+function cpuResearch(g: Game, id: number, strategy: Strategy) {
+  while (g.labs[id].ap > 0) {
+    const choice = cpuAction(g, id, strategy)
     if (!choice) break
     research(g, id, choice)
   }
 }
-function closeYear(g: Game) {
-  for (let i = 1; i < g.labs.length; i++) cpuTurn(g, i)
+function yearLeader(g: Game) {
+  if (g.rulesVersion === 1 || g.year === 1) return 0
+  return ((hash(g.seed, 'initiative') % g.labs.length) + g.year - 2) % g.labs.length
+}
+function takeCpuTurn(g: Game, id: number, seats: Seats) {
+  roll(g, id)
+  cpuResearch(g, id, seats[id])
+}
+function closeYear(g: Game, seats: Seats = campaignSeats) {
+  // Turns before the human were already taken when this year began.
+  const stop = yearLeader(g) || g.labs.length
+  for (let id = 1; id < stop; id++) takeCpuTurn(g, id, seats)
   if (g.year === g.years) {
     g.phase = 'finished'
     log(g, 0, '全年度の研究を完了。最終得点を集計。')
@@ -385,6 +549,28 @@ function closeYear(g: Game) {
     }
   }
   log(g, 0, '年度予算を精算。AP を回復し、手札を5枚補充。')
+  const leader = yearLeader(g)
+  if (leader !== 0) {
+    g.phase = 'research'
+    for (let id = leader; id < g.labs.length; id++) takeCpuTurn(g, id, seats)
+    g.phase = 'roll'
+  }
+}
+/** Simulate the human seat with the same actions, opponents and year settlement as the browser. */
+export function simulateCareer(
+  seed: number,
+  years: 10 | 20,
+  seats: Seats,
+  rulesVersion: RulesVersion = 2,
+): Game {
+  const g = newGame(seed, years, rulesVersion)
+  while (g.phase !== 'finished') {
+    g.die = roll(g, 0)
+    g.phase = 'research'
+    cpuResearch(g, 0, seats[0])
+    closeYear(g, seats)
+  }
+  return g
 }
 export function step(g: Game, command: Command): Game {
   if (command.type === 'roll' ? g.phase !== 'roll' : g.phase !== 'research') return g
@@ -396,7 +582,7 @@ export function step(g: Game, command: Command): Game {
   else if (!research(nextGame, 0, command)) return g
   return nextGame
 }
-export function score(lab: Lab) {
+export function score(lab: Lab, rulesVersion: RulesVersion = 2) {
   const discovery = Math.min(
     25,
     5 *
@@ -404,9 +590,12 @@ export function score(lab: Lab) {
         (s) => evidence(s) >= 2 && Object.values(s.observations).some((v) => v >= 70),
       ).length,
   )
-  const battery = Math.round(
-    Math.max(0, ...lab.cells.map((c) => (c.ratings ? cellIndex(c.ratings) : 0))) / 4,
-  )
+  const tested = lab.cells.flatMap((cell) => (cell.ratings ? [cellIndex(cell.ratings)] : []))
+  const best = Math.max(0, ...tested)
+  const battery =
+    rulesVersion === 1
+      ? Math.round(best / 4)
+      : Math.round((best * 21) / 100) + (tested.length >= 2 ? 4 : 0)
   const papers = Math.min(20, 4 * lab.samples.filter((s) => s.paper).length)
   const patents = Math.min(20, 4 * lab.samples.filter((s) => s.patent).length)
   const assets = Math.min(
@@ -431,7 +620,7 @@ export function score(lab: Lab) {
 }
 export function rankings(g: Game) {
   const ordered = g.labs
-    .map((l, id) => ({ id, ...score(l), reputation: l.reputation, rank: 0 }))
+    .map((l, id) => ({ id, ...score(l, g.rulesVersion), reputation: l.reputation, rank: 0 }))
     .sort((a, b) => b.total - a.total || b.reputation - a.reputation)
   ordered.forEach((r, i) => {
     const prev = ordered[i - 1]

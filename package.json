@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vp test run",
     "build": "pnpm typecheck && vp build",
-    "preview": "vp preview"
+    "preview": "vp preview",
+    "balance": "node scripts/balance.mjs"
   },
   "dependencies": {
     "@fontsource/barlow": "5.3.0",

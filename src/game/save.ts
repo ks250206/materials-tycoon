@@ -1,18 +1,24 @@
 import { materials, methods } from './content'
 import { newGame, step } from './engine'
-import type { Command, Game } from './engine'
+import type { Command, Game, RulesVersion } from './engine'
 
 export const storageKey = 'materials-tycoon:career:v1'
 export type Career = { game: Game; commands: Command[] }
-export function startCareer(seed: number, years: 10 | 20): Career {
-  return { game: newGame(seed, years), commands: [] }
+export function startCareer(seed: number, years: 10 | 20, rulesVersion: RulesVersion = 2): Career {
+  return { game: newGame(seed, years, rulesVersion), commands: [] }
 }
 export function advance(career: Career, command: Command): Career {
   const game = step(career.game, command)
   return game === career.game ? career : { game, commands: [...career.commands, command] }
 }
 export function serialize({ game, commands }: Career) {
-  return JSON.stringify({ version: 1, seed: game.seed, years: game.years, commands })
+  return JSON.stringify({
+    version: 1,
+    rulesVersion: game.rulesVersion,
+    seed: game.seed,
+    years: game.years,
+    commands,
+  })
 }
 function validCommand(value: unknown): value is Command {
   if (typeof value !== 'object' || value === null || !('type' in value)) return false
@@ -55,6 +61,7 @@ export function restore(text: string): Career {
   if (
     !data ||
     data.version !== 1 ||
+    (data.rulesVersion !== undefined && data.rulesVersion !== 1 && data.rulesVersion !== 2) ||
     !Number.isInteger(data.seed) ||
     data.seed < 0 ||
     data.seed > 0xffffffff ||
@@ -63,7 +70,7 @@ export function restore(text: string): Career {
     data.commands.length > 120
   )
     throw Error('保存形式を読み込めません。')
-  let career = startCareer(data.seed, data.years)
+  let career = startCareer(data.seed, data.years, data.rulesVersion ?? 1)
   for (const command of data.commands) {
     if (!validCommand(command)) throw Error('保存した操作を読み込めません。')
     const next = advance(career, command)

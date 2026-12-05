@@ -128,7 +128,7 @@ export function LabList({ game, onRanks }: { game: Game; onRanks: () => void }) 
           <span>{labs[i].name}</span>
           <small className={i === 0 ? 'you' : ''}>{i === 0 ? 'YOU' : 'CPU'}</small>
           <b>
-            {score(lab).total}
+            {score(lab, game.rulesVersion).total}
             <em> pt</em>
           </b>
         </div>

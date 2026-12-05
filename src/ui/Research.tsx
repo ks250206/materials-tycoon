@@ -188,6 +188,13 @@ export function Notebook({
               セルを試作
             </button>
           </div>
+          {game.rulesVersion === 2 && (
+            <p className="dialog-copy">
+              {lab.cells.filter((cell) => cell.ratings).length >= 2
+                ? '異なる2構成の比較評価を達成。電池得点に4点を加算済みです。'
+                : '異なる2構成のセルを充放電評価すると、最高性能による得点に一度だけ4点を加算します。'}
+            </p>
+          )}
           {!lab.cells.length ? (
             <div className="empty-state">
               <Layers3 size={37} />

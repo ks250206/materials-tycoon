@@ -128,7 +128,8 @@ export default function App() {
     if (a.type === 'end' && next.game.phase === 'finished') {
       go('ranking')
       setFeedback('研究期間が終了しました。')
-    } else if (a.type !== 'roll') setFeedback(next.game.log.at(-1)!.text)
+    } else if (a.type === 'end') setFeedback('第 ' + next.game.year + ' 年度が始まりました。')
+    else if (a.type !== 'roll') setFeedback(next.game.log.at(-1)!.text)
   }
   function end() {
     if (game.labs[0].ap > 0) setOverlay({ kind: 'end' })
